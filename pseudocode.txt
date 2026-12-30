@@ -1,0 +1,177 @@
+CONSTANT MAX_AGE_DAYS : INTEGER = 7
+CONSTANT MAX_CHANGE : REAL = 0.30
+CONSTANT MAX_RECORDS : INTEGER = 1000
+CONSTANT MARKET_COUNT : INTEGER = 4
+CONSTANT MARKETS : ARRAY OF STRING = ["Bo", "Makeni", "Kenema", "Freetown"]
+
+STRUCTURE PriceRecord
+    crop : STRING
+    market : STRING
+    price : REAL          // New Leones per 50 kg bag
+    recordDate : DATE
+    status : STRING       // APPROVED, PENDING or REJECTED
+END STRUCTURE
+
+CONSTANT CROP_COUNT : INTEGER = 4
+CONSTANT CROPS : ARRAY OF STRING = ["Rice", "Cassava", "Groundnut", "Pepper"]
+CONSTANT MAX_BAGS : INTEGER = 1000
+
+GLOBAL records : ARRAY[1..MAX_RECORDS] OF PriceRecord
+GLOBAL count : INTEGER
+
+MODULE Main()
+    DECLARE choice : INTEGER
+    LoadRecords()                       // sets records and count
+    REPEAT
+        OUTPUT "1 Check prices  2 Submit price  3 Review  0 Exit"
+        INPUT choice
+        CASE choice OF
+            1: CALL CheckBestMarket()
+            2: CALL SubmitPrice()
+            3: CALL ReviewPending()
+            0: OUTPUT "Goodbye"
+            OTHERWISE: OUTPUT "Invalid choice"
+        END CASE
+    UNTIL choice = 0
+END MODULE
+
+FUNCTION GetNumber(prompt : STRING, minimum : REAL) RETURNS REAL
+    DECLARE value : REAL
+    OUTPUT prompt
+    INPUT value
+    WHILE value < minimum DO
+        OUTPUT "Invalid value. Try again."
+        INPUT value
+    END WHILE
+    RETURN value
+END FUNCTION
+
+FUNCTION GetWholeNumber(prompt : STRING, minimum, maximum : INTEGER) RETURNS INTEGER
+    DECLARE value : REAL
+    OUTPUT prompt
+    INPUT value
+    WHILE value < minimum OR value > maximum OR value <> INT(value) DO
+        OUTPUT "Invalid value. Try again."
+        INPUT value
+    END WHILE
+    RETURN INT(value)
+END FUNCTION
+
+FUNCTION LatestApproved(crop, market : STRING) RETURNS INTEGER
+    DECLARE i, latest : INTEGER
+    latest = 0                          // 0 means not found
+    FOR i = 1 TO count
+        IF records[i].crop = crop AND records[i].market = market
+           AND records[i].status = "APPROVED" THEN
+            IF latest = 0 THEN
+                latest = i
+            ELSE IF records[i].recordDate >= records[latest].recordDate THEN
+                latest = i
+            END IF
+        END IF
+    END FOR
+    RETURN latest
+END FUNCTION
+
+FUNCTION DecideStatus(price : REAL, previous : INTEGER) RETURNS STRING
+    DECLARE change : REAL
+    IF previous = 0 THEN
+        RETURN "PENDING"
+    END IF
+    change = ABS(price - records[previous].price) / records[previous].price
+    IF change <= MAX_CHANGE THEN
+        RETURN "APPROVED"
+    ELSE
+        RETURN "PENDING"
+    END IF
+END FUNCTION
+
+MODULE SubmitPrice()
+    DECLARE agentCode, crop, market : STRING
+    DECLARE price : REAL
+    DECLARE previous : INTEGER
+    INPUT agentCode
+    IF NOT IsAuthorisedAgent(agentCode) THEN
+        OUTPUT "Access denied"
+    ELSE IF count >= MAX_RECORDS THEN
+        OUTPUT "Storage full"
+    ELSE
+        crop = CROPS[GetWholeNumber("Crop: 1 Rice 2 Cassava 3 Groundnut 4 Pepper", 1, CROP_COUNT)]
+        market = MARKETS[GetWholeNumber("Market: 1 Bo 2 Makeni 3 Kenema 4 Freetown", 1, MARKET_COUNT)]
+        price = GetNumber("Price per bag:", 1)
+        previous = LatestApproved(crop, market)
+        count = count + 1
+        records[count].status = DecideStatus(price, previous)
+        records[count].crop = crop
+        records[count].market = market
+        records[count].price = price
+        records[count].recordDate = TODAY()
+        SaveRecords()
+        OUTPUT "Saved with status ", records[count].status
+    END IF
+END MODULE
+
+MODULE ReviewPending()
+    DECLARE password, decision : STRING
+    DECLARE i : INTEGER
+    INPUT password
+    IF NOT IsAdmin(password) THEN
+        OUTPUT "Access denied"
+        RETURN
+    END IF
+    FOR i = 1 TO count
+        IF records[i].status = "PENDING" THEN
+            OUTPUT records[i]
+            REPEAT
+                OUTPUT "Enter A to approve, R to reject or S to skip:"
+                INPUT decision
+                IF decision <> "A" AND decision <> "R" AND decision <> "S" THEN
+                    OUTPUT "Invalid decision. Try again."
+                END IF
+            UNTIL decision = "A" OR decision = "R" OR decision = "S"
+            IF decision = "A" THEN
+                records[i].status = "APPROVED"
+            ELSE IF decision = "R" THEN
+                records[i].status = "REJECTED"
+            END IF
+        END IF
+    END FOR
+    SaveRecords()
+END MODULE
+
+MODULE CheckBestMarket()
+    DECLARE crop, bestMarket : STRING
+    DECLARE m, idx, bags : INTEGER
+    DECLARE transport, net, bestNet : REAL
+    DECLARE found : BOOLEAN
+    crop = CROPS[GetWholeNumber("Crop: 1 Rice 2 Cassava 3 Groundnut 4 Pepper", 1, CROP_COUNT)]
+    bags = GetWholeNumber("Number of bags:", 1, MAX_BAGS)
+    found = FALSE
+    FOR m = 1 TO MARKET_COUNT
+        idx = LatestApproved(crop, MARKETS[m])
+        IF idx <> 0 AND
+           DaysBetween(records[idx].recordDate, TODAY()) <= MAX_AGE_DAYS THEN
+            transport = GetNumber("Transport cost to " + MARKETS[m] + ":", 0)
+            net = bags * records[idx].price - transport
+            OUTPUT MARKETS[m], records[idx].price, records[idx].recordDate, net
+            IF found = FALSE OR net > bestNet THEN
+                bestNet = net
+                bestMarket = MARKETS[m]
+                found = TRUE
+            END IF
+        ELSE
+            OUTPUT MARKETS[m], ": no recent price"
+        END IF
+    END FOR
+    IF found = FALSE THEN
+        OUTPUT "No recent prices for this crop"
+    ELSE IF bestNet > 0 THEN
+        OUTPUT "Best market: ", bestMarket, " You keep: NLe ", bestNet
+    ELSE
+        OUTPUT "Warning: transport costs are too high to make money"
+    END IF
+END MODULE
+
+// Helper functions supplied by the system:
+// LoadRecords(), SaveRecords(), IsAuthorisedAgent(code), IsAdmin(password),
+// DaysBetween(d1, d2), TODAY()
